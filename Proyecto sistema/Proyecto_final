@@ -1,0 +1,557 @@
+"""
+================================================================================
+PROYECTO: SUITE DE SIMULACIÓN DE SISTEMAS - PROYECTO INTEGRADOR (LÍNEA B)
+EMPRESA OBJETO DE ESTUDIO: Manufacturas Metálicas del Bajío S.A. de C.V.
+ASIGNATURA: Simulación de Sistemas (Unidad 7: Proyectos Integradores)
+AUTOR: Miguel Angel Tress Ruiz
+INSTITUCIÓN: Universidad del Valle de Orizaba
+DESCRIPCIÓN:
+    Modelo de simulación de eventos discretos (DES) para una línea de ensamble
+    industrial en serie con estaciones de Doblado, Soldadura (paralelizable),
+    Inspección de Calidad y Pintura. Incluye análisis estadístico inferencial
+    (Intervalos de Confianza t-Student, Periodo Transitorio/Warm-up) y
+    evaluación comparativa de escenarios de optimización.
+================================================================================
+"""
+
+import os
+import sys
+import time
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy import stats
+
+# ==============================================================================
+# 1. CONFIGURACIÓN ESTÉTICA GLOBAL (GRÁFICAS Y CONSOLA)
+# ==============================================================================
+# Selección de estilo limpio con cuadrícula sutil para gráficos científicos
+plt.style.use('seaborn-v0_8-whitegrid' if 'seaborn-v0_8-whitegrid' in plt.style.available else 'default')
+plt.rcParams['font.sans-serif'] = 'DejaVu Sans'
+plt.rcParams['axes.edgecolor'] = '#8d99ae'
+plt.rcParams['axes.linewidth'] = 0.9
+plt.rcParams['figure.facecolor'] = '#fafafa'
+plt.rcParams['axes.facecolor'] = '#ffffff'
+
+# Paleta cromática corporativa/industrial en formato hexadecimal
+PALETA = {
+    "petroleo": "#0F4C5C",
+    "terracota": "#E36414",
+    "borgona": "#9A031E",
+    "esmeralda": "#2A9D8F",
+    "ciruela": "#5F0F40",
+    "mostaza": "#FB8B24",
+    "pizarra": "#2B2D42"
+}
+
+# Secuencias de escape ANSI para formateo visual en terminal
+UI_Magenta = "\033[95m"
+UI_Esmeralda = "\033[38;5;43m"
+UI_Ambar = "\033[38;5;214m"
+UI_Coral = "\033[38;5;203m"
+UI_Gris = "\033[90m"
+UI_Bold = "\033[1m"
+UI_Reset = "\033[0m"
+
+
+# ==============================================================================
+# 2. FUNCIONES UTILITARIAS DE INTERFAZ Y CONTROL DE ARCHIVOS
+# ==============================================================================
+
+def print_banner() -> None:
+    """Imprime el encabezado institucional de la aplicación en la consola."""
+    print(f"{UI_Magenta}{UI_Bold}")
+    print("╭──────────────────────────────────────────────────────────────────────────────╮")
+    print("│  MODELADO Y SIMULACIÓN INDUSTRIAL · PLANTA MANUFACTURAS METÁLICAS DEL BAJÍO  │")
+    print("│  Análisis de Flujo, Cuellos de Botella y Optimización · Línea de Ensamble B  │")
+    print("╰──────────────────────────────────────────────────────────────────────────────╯")
+    print(f"{UI_Reset}")
+
+
+def animar_carga(texto: str = "Procesando réplicas estocásticas") -> None:
+    """
+    Muestra un indicador visual de progreso en consola mientras se ejecutan
+    los cálculos estocásticos.
+
+    Args:
+        texto (str): Mensaje descriptivo de la operación en curso.
+    """
+    print(f"\n{UI_Ambar}⚙  {texto}", end="")
+    for _ in range(3):
+        time.sleep(0.12)
+        print(" ▪", end="", flush=True)
+    print(f" {UI_Esmeralda}[COMPLETADO]{UI_Reset}\n")
+
+
+def grafica_ya_existe(nombre_archivo: str) -> bool:
+    """
+    Verifica si el archivo de gráfica ya existe en el directorio de trabajo.
+    Si existe, informa al usuario en consola y evita regenerar duplicados.
+
+    Args:
+        nombre_archivo (str): Nombre exacto del archivo .png a verificar.
+
+    Returns:
+        bool: True si el archivo ya existe en disco; False en caso contrario.
+    """
+    if os.path.exists(nombre_archivo):
+        print(f"{UI_Ambar}ℹ La gráfica '{nombre_archivo}' ya existe en la carpeta. "
+              f"No se generó una nueva (bórrala o muévela si deseas regenerarla).{UI_Reset}\n")
+        return True
+    return False
+
+
+def guardar_grafica_unica(nombre_archivo: str, dpi: int = 300) -> None:
+    """
+    Exporta la figura activa de Matplotlib al disco con un nombre fijo y cierra
+    el lienzo para liberar memoria RAM.
+
+    Args:
+        nombre_archivo (str): Ruta o nombre del archivo de salida (.png).
+        dpi (int): Resolución de exportación en puntos por pulgada.
+    """
+    plt.savefig(nombre_archivo, dpi=dpi, facecolor='#fafafa')
+    plt.close()
+    print(f"{UI_Esmeralda}✔ Gráfica ejecutiva exportada: '{nombre_archivo}'{UI_Reset}\n")
+
+
+def leer_entero_seguro(mensaje: str, defecto: int, minimo: int = 1, maximo: int = 1000) -> int:
+    """
+    Solicita al usuario un número entero por teclado aplicando programación
+    defensiva contra entradas vacías, texto inválido, rangos fuera de límite
+    e interrupciones de teclado (Ctrl+C).
+
+    Args:
+        mensaje (str): Etiqueta mostrada al usuario.
+        defecto (int): Valor predeterminado si el usuario presiona ENTER.
+        minimo (int): Límite inferior permitido.
+        maximo (int): Límite superior permitido.
+
+    Returns:
+        int: Valor entero validado dentro del rango especificado.
+    """
+    while True:
+        try:
+            entrada = input(f"{UI_Bold}{mensaje} [Enter = {defecto}]: {UI_Reset}").strip()
+            if entrada == "":
+                return defecto
+            val = int(entrada)
+            if minimo <= val <= maximo:
+                return val
+            print(f"{UI_Coral}[Aviso] Ingresa un valor entre {minimo} y {maximo}.{UI_Reset}")
+        except ValueError:
+            print(f"{UI_Coral}[Error] Entrada inválida. Debes escribir un número entero.{UI_Reset}")
+        except (KeyboardInterrupt, EOFError):
+            print(f"\n{UI_Magenta}Saliendo de forma segura...{UI_Reset}")
+            sys.exit(0)
+
+
+# ==============================================================================
+# 3. MÓDULO 1: SIMULACIÓN DE EVENTOS DISCRETOS - LÍNEA DE PRODUCCIÓN (LÍNEA B)
+# ==============================================================================
+
+class SimulacionLineaProduccion:
+    """
+    Modela el flujo de manufactura discreta en serie de la Línea B durante un
+    turno estándar de 480 minutos (8 horas).
+
+    Estaciones modeladas:
+        1. Doblado y Troquelado  -> Normal(media=3.8, desv=0.5)
+        2. Soldadura Estructural -> Triangular(min=4.2, moda=5.5, max=8.0) [c servidores]
+        3. Inspección de Calidad -> Constante(0.8 min) + Probabilidades (88% OK, 9% Retrabajo, 3% Scrap)
+        4. Pintura y Acabado     -> Uniforme(min=3.5, max=4.5)
+    """
+
+    def __init__(self, duracion_turno: float = 480.0, media_arribos: float = 4.0,
+                 estaciones_soldadura: int = 1, semilla: int = 42):
+        """
+        Inicializa los parámetros operativos del sistema productivo.
+
+        Args:
+            duracion_turno (float): Tiempo total de simulación en minutos (480 = 8 hrs).
+            media_arribos (float): Tiempo medio entre llegadas de láminas (min/pieza).
+            estaciones_soldadura (int): Cantidad de celdas de soldadura en paralelo.
+            semilla (int): Semilla base para reproducibilidad del generador aleatorio.
+        """
+        self.duracion = duracion_turno
+        self.media_arribos = media_arribos
+        self.c_soldadura = estaciones_soldadura
+        self.semilla = semilla
+
+    def correr_un_turno(self, seed_offset: int = 0) -> dict:
+        """
+        Ejecuta una réplica completa del turno de producción aplicando el método
+        de Transformación Inversa para arribos y muestreo estocástico por estación.
+
+        Args:
+            seed_offset (int): Desplazamiento de semilla para garantizar réplicas independientes.
+
+        Returns:
+            dict: Diccionario con el DataFrame detallado por pieza y métricas agregadas del turno.
+        """
+        # Fijamos semilla única por réplica para garantizar independencia estadística
+        np.random.seed(self.semilla + seed_offset)
+
+        # Relojes de disponibilidad de cada estación (estado inicial vacío en t = 0)
+        t_reloj = 0.0
+        t_fin_doblado = 0.0
+        servidores_soldadura = [0.0] * self.c_soldadura
+        t_fin_pintura = 0.0
+
+        # Acumuladores de métricas de desempeño (KPIs)
+        historial_piezas = []
+        uso_doblado = 0.0
+        uso_soldadura = 0.0
+        uso_pintura = 0.0
+        piezas_scrap = 0
+        piezas_retrabajo = 0
+        idx_pieza = 0
+
+        # Bucle principal de generación y procesamiento de entidades hasta fin de turno
+        while True:
+            # --- ETAPA 0: Generación de Arribos (Transformación Inversa Exponencial) ---
+            # Se acota u en [1e-12, 1 - 1e-12] para evitar indeterminación ln(0)
+            u_arr = np.clip(np.random.uniform(0, 1), 1e-12, 1 - 1e-12)
+            t_reloj += -self.media_arribos * np.log(1 - u_arr)
+
+            # Si el arribo ocurre después del cierre de turno (480 min), detiene ingresos
+            if t_reloj > self.duracion:
+                break
+
+            idx_pieza += 1
+            t_arribo = t_reloj
+
+            # --- ETAPA 1: Estación de Doblado y Troquelado ~ Normal(3.8, 0.5) ---
+            dur_dobl = max(1.5, float(np.random.normal(3.8, 0.5)))
+            ini_dobl = max(t_arribo, t_fin_doblado)
+            fin_dobl = ini_dobl + dur_dobl
+            t_fin_doblado = fin_dobl
+            uso_doblado += dur_dobl
+
+            # --- ETAPA 2: Estación de Soldadura ~ Triangular(4.2, 5.5, 8.0) ---
+            # Disciplina FIFO con asignación al servidor paralelo que se desocupe primero
+            dur_sold = float(np.random.triangular(4.2, 5.5, 8.0))
+            idx_sold = servidores_soldadura.index(min(servidores_soldadura))
+            ini_sold = max(fin_dobl, servidores_soldadura[idx_sold])
+            esp_sold = ini_sold - fin_dobl  # Tiempo de espera en buffer intermedio (WIP)
+            fin_sold = ini_sold + dur_sold
+            servidores_soldadura[idx_sold] = fin_sold
+            uso_soldadura += dur_sold
+
+            # --- ETAPA 3: Inspección de Calidad y Bifurcación de Flujo ---
+            u_cal = np.random.uniform(0, 1)
+            t_post_insp = fin_sold + 0.8  # Tiempo fijo de inspección dimensional
+            estado = "Aprobado"
+
+            if u_cal > 0.97:
+                # 3% de probabilidad de defecto crítico -> Descarte (Scrap)
+                piezas_scrap += 1
+                estado = "Scrap"
+                continue
+            elif u_cal > 0.88:
+                # 9% de probabilidad de defecto menor -> Retrabajo (+3.5 min de ajuste)
+                piezas_retrabajo += 1
+                t_post_insp += 3.5
+                estado = "Retrabajo"
+
+            # --- ETAPA 4: Pintura Electrostática y Acabado ~ Uniforme(3.5, 4.5) ---
+            dur_pint = float(np.random.uniform(3.5, 4.5))
+            ini_pint = max(t_post_insp, t_fin_pintura)
+            fin_pint = ini_pint + dur_pint
+            t_fin_pintura = fin_pint
+            uso_pintura += dur_pint
+
+            # Se contabiliza como producto terminado solo si concluye dentro del turno
+            if fin_pint <= self.duracion:
+                historial_piezas.append({
+                    "Pieza": idx_pieza,
+                    "Arribo": t_arribo,
+                    "Espera_Soldadura": esp_sold,
+                    "Salida": fin_pint,
+                    "Lead_Time": fin_pint - t_arribo,
+                    "Estado": estado
+                })
+
+        df = pd.DataFrame(historial_piezas)
+        resumen = {
+            "df": df,
+            "ingresadas": idx_pieza,
+            "terminadas": len(df),
+            "retrabajo": piezas_retrabajo,
+            "scrap": piezas_scrap,
+            "lead_time_prom": df["Lead_Time"].mean() if not df.empty else 0.0,
+            "espera_sold_prom": df["Espera_Soldadura"].mean() if not df.empty else 0.0,
+            "uso_dobl": min(100.0, (uso_doblado / self.duracion) * 100),
+            "uso_sold": min(100.0, (uso_soldadura / (self.duracion * self.c_soldadura)) * 100),
+            "uso_pint": min(100.0, (uso_pintura / self.duracion) * 100)
+        }
+        return resumen
+
+    def ejecutar(self) -> None:
+        """
+        Ejecuta el diagnóstico del escenario actual, imprime métricas en consola
+        y genera la gráfica 'reporte_linea_b.png' únicamente si no existe previamente.
+        """
+        animar_carga(f"Simulando turno de 8 hrs en Línea B ({self.c_soldadura} estación/es de soldadura)")
+        res = self.correr_un_turno()
+        df = res["df"]
+
+        # Despliegue tabular de indicadores operativos en consola
+        print(f"{UI_Bold}{UI_Magenta}▸ DIAGNÓSTICO OPERATIVO - LÍNEA B DE ENSAMBLAJE (TURNO 480 MIN){UI_Reset}")
+        print(f"{UI_Gris}{'─' * 78}{UI_Reset}")
+        print(f"Gabinetes Ingresados a Línea   : {res['ingresadas']} unidades")
+        print(f"Gabinetes Terminados (Meta 110): {UI_Bold}{UI_Esmeralda}{res['terminadas']} unidades{UI_Reset}")
+        print(f"Piezas Retrabajadas / Scrap    : {res['retrabajo']} retrabajos | {UI_Coral}{res['scrap']} descartes{UI_Reset}")
+        print(f"Lead Time Promedio en Planta   : {res['lead_time_prom']:.2f} min/unidad")
+        print(f"Espera Promedio en Soldadura   : {UI_Ambar}{res['espera_sold_prom']:.2f} min{UI_Reset}")
+        print(f"Utilización Estaciones         : Doblado {res['uso_dobl']:.1f}% | Soldadura {res['uso_sold']:.1f}% | Pintura {res['uso_pint']:.1f}%")
+        print(f"{UI_Gris}{'─' * 78}{UI_Reset}")
+
+        # Control de existencia: solo crea el PNG si aún no existe en la carpeta
+        nombre_grafica = "reporte_linea_b.png"
+        if grafica_ya_existe(nombre_grafica):
+            return
+
+        # Construcción de figura ejecutiva con dos subgráficos apilados
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 5.8))
+
+        # Subgráfico 1: Evolución del tiempo de espera en buffer de soldadura
+        ax1.plot(df["Pieza"], df["Espera_Soldadura"], color=PALETA["petroleo"], lw=1.8, label='Espera en Buffer Soldadura')
+        ax1.fill_between(df["Pieza"], df["Espera_Soldadura"], color=PALETA["petroleo"], alpha=0.15)
+        ax1.axhline(res["espera_sold_prom"], color=PALETA["borgona"], linestyle='-.', lw=1.5,
+                    label=f'Promedio Espera: {res["espera_sold_prom"]:.2f} min')
+        ax1.set_title("Acumulación de Tiempo de Espera en Estación de Soldadura",
+                      fontsize=11, fontweight='bold', color=PALETA["pizarra"])
+        ax1.set_xlabel("Secuencia de Gabinete Procesado")
+        ax1.set_ylabel("Tiempo en Cola (min)")
+        ax1.legend(loc="upper left", fontsize=9, frameon=True)
+        ax1.grid(True, linestyle=':', alpha=0.5)
+
+        # Subgráfico 2: Barras horizontales de saturación por estación
+        estaciones = ['Est. 4: Pintura y Acabado', f'Est. 2: Soldadura (x{self.c_soldadura})', 'Est. 1: Doblado y Troquel']
+        usos = [res['uso_pint'], res['uso_sold'], res['uso_dobl']]
+        colores = [
+            PALETA["esmeralda"],
+            PALETA["borgona"] if res['uso_sold'] > 85 else PALETA["terracota"],
+            PALETA["ciruela"]
+        ]
+
+        barras = ax2.barh(estaciones, usos, color=colores, height=0.5)
+        ax2.axvline(85, color=PALETA["terracota"], linestyle='--', lw=1.5, label='Límite Crítico de Saturación (85%)')
+        ax2.set_xlim(0, 112)
+        ax2.set_title("Carga Operativa y Saturación por Estación de Trabajo",
+                      fontsize=11, fontweight='bold', color=PALETA["pizarra"])
+        ax2.set_xlabel("Porcentaje de Utilización (%)")
+        ax2.legend(loc="lower right", fontsize=9, frameon=True)
+        ax2.grid(True, linestyle=':', alpha=0.5)
+
+        for bar in barras:
+            xval = bar.get_width()
+            ax2.text(xval + 1.5, bar.get_y() + bar.get_height() / 2.0, f"{xval:.1f}%",
+                     va='center', ha='left', fontweight='bold', fontsize=9, color=PALETA["pizarra"])
+
+        plt.tight_layout()
+        guardar_grafica_unica(nombre_grafica)
+
+
+# ==============================================================================
+# 4. MÓDULO 2: INFERENCIA ESTADÍSTICA, INTERVALOS DE CONFIANZA Y WARM-UP
+# ==============================================================================
+
+class AnalisisEstadisticoProyecto:
+    """
+    Realiza el análisis estadístico de salida (Output Analysis) ejecutando n
+    réplicas independientes para construir Intervalos de Confianza del 95%
+    (distribución t de Student) y detectar el periodo transitorio mediante el
+    método gráfico de promediado transversal de Welch.
+    """
+
+    def __init__(self, n_replicas: int = 10):
+        """
+        Args:
+            n_replicas (int): Número de corridas independientes a ejecutar.
+        """
+        self.n_replicas = n_replicas
+
+    def ejecutar(self) -> None:
+        """
+        Calcula estimadores puntuales, intervalos de confianza y exporta
+        'analisis_warmup_ic.png' si no existe previamente en el directorio.
+        """
+        animar_carga(f"Ejecutando {self.n_replicas} réplicas independientes y calculando IC 95% (t-Student)")
+        sim = SimulacionLineaProduccion(estaciones_soldadura=1, semilla=100)
+
+        esperas_replicas = []
+        prod_replicas = []
+        curvas_lead_time = []
+
+        # Recolección de resultados a través de n réplicas independientes
+        for r in range(self.n_replicas):
+            res = sim.correr_un_turno(seed_offset=r * 17)
+            esperas_replicas.append(res["espera_sold_prom"])
+            prod_replicas.append(res["terminadas"])
+            curvas_lead_time.append(res["df"]["Lead_Time"].values)
+
+        # Inferencia estadística con distribución t de Student (alpha = 0.05, gl = n - 1)
+        n = self.n_replicas
+        y_bar = float(np.mean(esperas_replicas))
+        s2 = float(np.var(esperas_replicas, ddof=1))
+        s = float(np.std(esperas_replicas, ddof=1))
+        t_crit = float(stats.t.ppf(0.975, df=n - 1))
+        h = t_crit * (s / np.sqrt(n))
+
+        prod_media = float(np.mean(prod_replicas))
+        s_prod = float(np.std(prod_replicas, ddof=1))
+        h_prod = t_crit * (s_prod / np.sqrt(n))
+
+        print(f"{UI_Bold}{UI_Ambar}▸ ANÁLISIS INFERENCIAL DE RESULTADOS ({n} RÉPLICAS INDEPENDIENTES){UI_Reset}")
+        print(f"{UI_Gris}{'─' * 78}{UI_Reset}")
+        print(f"Tiempo Espera Soldadura (Y_bar) : {y_bar:.2f} min | Varianza (S^2): {s2:.2f} min^2")
+        print(f"IC 95% Tiempo de Espera         : {UI_Bold}[{y_bar - h:.2f}, {y_bar + h:.2f}] min{UI_Reset}")
+        print(f"Producción Promedio por Turno   : {prod_media:.1f} gabinetes")
+        print(f"IC 95% Producción por Turno     : {UI_Esmeralda}[{prod_media - h_prod:.1f}, {prod_media + h_prod:.1f}] unidades{UI_Reset}")
+        print(f"{UI_Gris}{'─' * 78}{UI_Reset}")
+
+        # Control de existencia: evita regenerar si ya existe el archivo
+        nombre_grafica = "analisis_warmup_ic.png"
+        if grafica_ya_existe(nombre_grafica):
+            return
+
+        # Cálculo de curva transversal de Welch para delimitar estado estable
+        min_len = min(len(c) for c in curvas_lead_time)
+        matriz_recortada = np.array([c[:min_len] for c in curvas_lead_time])
+        promedio_welch = np.mean(matriz_recortada, axis=0)
+        punto_warmup = max(1, int(min_len * 0.15))  # Corte del primer 15% (sesgo inicial)
+
+        plt.figure(figsize=(10, 4.5))
+        plt.plot(range(1, min_len + 1), promedio_welch, color=PALETA["ciruela"], lw=2.2,
+                 label='Lead Time Promedio entre Réplicas (Welch)')
+        plt.axvline(punto_warmup, color=PALETA["terracota"], linestyle='--', lw=1.8,
+                    label=f'Fin Periodo Transitorio / Warm-up (Pieza #{punto_warmup})')
+        plt.axvspan(1, punto_warmup, color=PALETA["mostaza"], alpha=0.18, label='Sesgo Inicial Descartado')
+        plt.axhline(np.mean(promedio_welch[punto_warmup:]), color=PALETA["esmeralda"], linestyle='-.', lw=1.6,
+                    label=f'Media Estado Estable: {np.mean(promedio_welch[punto_warmup:]):.2f} min')
+
+        plt.title("Identificación del Periodo Transitorio (Warm-up) vs. Estado Estable",
+                  fontsize=11, fontweight='bold', color=PALETA["pizarra"])
+        plt.xlabel("Secuencia de Piezas Producidas")
+        plt.ylabel("Lead Time Acumulado (min)")
+        plt.legend(loc="lower right", fontsize=8.5, frameon=True)
+        plt.grid(True, linestyle=':', alpha=0.5)
+        plt.tight_layout()
+
+        guardar_grafica_unica(nombre_grafica)
+
+
+# ==============================================================================
+# 5. MÓDULO 3: EXPERIMENTACIÓN Y COMPARACIÓN DE ESCENARIOS ("QUÉ PASARÍA SI...")
+# ==============================================================================
+
+class OptimizacionEscenarios:
+    """
+    Evalúa comparativamente tres configuraciones operativas promediando 10 turnos
+    completos por escenario para fundamentar la toma de decisiones gerenciales.
+    """
+
+    def ejecutar(self) -> None:
+        """
+        Simula los escenarios alternativos, imprime la matriz comparativa y
+        exporta 'comparacion_escenarios.png' únicamente si no existe previamente.
+        """
+        animar_carga("Evaluando escenarios de mejora operativa para alcanzar meta de 110 gabinetes")
+
+        # Definición de escenarios: (Etiqueta, Servidores Soldadura, Media Arribos)
+        escenarios = [
+            ("Escenario 1:\nActual (1 Soldadora)", 1, 4.0),
+            ("Escenario 2:\n+1 Soldadora (Paralelo)", 2, 4.0),
+            ("Escenario 3:\n2 Soldadoras + Flujo Ágil", 2, 3.6)
+        ]
+
+        resumen_esc = []
+        for nombre, c_sold, arr_media in escenarios:
+            sim = SimulacionLineaProduccion(media_arribos=arr_media, estaciones_soldadura=c_sold, semilla=77)
+            datos = [sim.correr_un_turno(seed_offset=i * 11) for i in range(10)]
+            resumen_esc.append({
+                "Escenario": nombre.replace("\n", " "),
+                "Escenario_Corto": nombre,
+                "Producción_Prom": round(np.mean([d["terminadas"] for d in datos]), 1),
+                "Espera_Sold (min)": round(np.mean([d["espera_sold_prom"] for d in datos]), 2),
+                "Lead_Time (min)": round(np.mean([d["lead_time_prom"] for d in datos]), 2),
+                "Uso_Sold (%)": round(np.mean([d["uso_sold"] for d in datos]), 1)
+            })
+
+        df_comp = pd.DataFrame(resumen_esc)
+        df_print = df_comp.drop(columns=["Escenario_Corto"])
+
+        print(f"{UI_Bold}{UI_Esmeralda}▸ MATRIZ COMPARATIVA DE ESCENARIOS DE OPTIMIZACIÓN (PROMEDIO 10 TURNOS){UI_Reset}")
+        print(f"{UI_Gris}{'─' * 82}{UI_Reset}")
+        print(df_print.to_string(index=False))
+        print(f"{UI_Gris}{'─' * 82}{UI_Reset}")
+
+        # Control de existencia: evita regenerar si ya existe el archivo
+        nombre_grafica = "comparacion_escenarios.png"
+        if grafica_ya_existe(nombre_grafica):
+            return
+
+        plt.figure(figsize=(9.5, 4.6))
+        colores = [PALETA["borgona"], PALETA["terracota"], PALETA["esmeralda"]]
+        bars = plt.bar(df_comp["Escenario_Corto"], df_comp["Producción_Prom"], color=colores, width=0.42)
+        plt.axhline(110, color=PALETA["petroleo"], linestyle='--', lw=1.8, label='Meta Diaria Gerencial (110 gabinetes)')
+        plt.ylim(0, 138)
+        plt.title("Impacto de Escenarios de Mejora frente a Meta de Producción",
+                  fontsize=11, fontweight='bold', color=PALETA["pizarra"])
+        plt.ylabel("Gabinetes Terminados por Turno")
+        plt.legend(loc="upper left", frameon=True)
+        plt.grid(True, linestyle=':', alpha=0.5)
+
+        for bar in bars:
+            yval = bar.get_height()
+            plt.text(bar.get_x() + bar.get_width() / 2.0, yval + 2.5, f"{yval:.1f} uds",
+                     ha='center', va='bottom', fontweight='bold', color=PALETA["pizarra"])
+
+        plt.tight_layout()
+        guardar_grafica_unica(nombre_grafica)
+
+
+# ==============================================================================
+# 6. ORQUESTADOR DE MENÚ PRINCIPAL INTERACTIVO
+# ==============================================================================
+
+def main() -> None:
+    """Bucle principal de control e interacción por consola."""
+    while True:
+        print_banner()
+        print(f"{UI_Bold}Seleccione el Módulo del Proyecto Integrador a Ejecutar:{UI_Reset}")
+        print(f"  {UI_Magenta}[1]{UI_Reset} Escenario Actual (Línea B): Simulación de Turno Completo (8 hrs)")
+        print(f"  {UI_Magenta}[2]{UI_Reset} Inferencia Estadística: 10 Réplicas, IC 95% (t-Student) y Warm-up")
+        print(f"  {UI_Magenta}[3]{UI_Reset} Optimización de Planta: Comparación de Escenarios vs. Meta (110 uds)")
+        print(f"  {UI_Magenta}[4]{UI_Reset} Ejecutar Suite Completa del Proyecto (Genera todas las gráficas)")
+        print(f"  {UI_Coral}[Q]{UI_Reset} Salir del Sistema\n")
+
+        try:
+            opc = input(f"{UI_Bold}Ingrese su opción (1-4 o Q): {UI_Reset}").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            print(f"\n{UI_Magenta}Programa finalizado de forma segura.{UI_Reset}")
+            break
+
+        if opc == '1':
+            SimulacionLineaProduccion().ejecutar()
+        elif opc == '2':
+            n_rep = leer_entero_seguro("Número de réplicas independientes", defecto=10, minimo=3, maximo=200)
+            AnalisisEstadisticoProyecto(n_replicas=n_rep).ejecutar()
+        elif opc == '3':
+            OptimizacionEscenarios().ejecutar()
+        elif opc == '4':
+            SimulacionLineaProduccion().ejecutar()
+            AnalisisEstadisticoProyecto(n_replicas=10).ejecutar()
+            OptimizacionEscenarios().ejecutar()
+            print(f"{UI_Bold}{UI_Esmeralda}★ Sistema completo ejecutado. Revisa los archivos .png en tu carpeta.{UI_Reset}\n")
+        elif opc in ['q', 'quit', 'exit']:
+            print(f"{UI_Magenta}Gracias por usar la Suite de Simulación - Manufacturas del Bajío. ¡Éxito!{UI_Reset}")
+            break
+        else:
+            print(f"{UI_Coral}Opción inválida. Por favor, selecciona 1, 2, 3, 4 o Q.{UI_Reset}\n")
+
+
+if __name__ == "__main__":
+    main()
